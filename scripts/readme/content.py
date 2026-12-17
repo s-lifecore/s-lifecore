@@ -64,6 +64,20 @@ MASCOT = {
 # 個人開発（サムネイルなし）
 PROJECTS = [
     {
+        "id": "temora",
+        "title": "Temora",
+        "href": "https://github.com/s-lifecore/temora",
+        "lang": "Next.js",
+        "summary": "参加者が案を持ち寄り、AIが判断軸ごとに照らしたうえで、みんなの承認でテーマを決めるサービス。",
+    },
+    {
+        "id": "peek",
+        "title": "peek",
+        "href": "https://github.com/s-lifecore/peek",
+        "lang": "Python",
+        "summary": "Markdown・PDF・画像・CSV・コードなどを、ターミナルからブラウザやTUIで開けるCLIビューア。",
+    },
+    {
         "id": "michikusa",
         "title": "Michikusa Memory",
         "href": None,
@@ -104,10 +118,10 @@ ACTIVITIES = [
 SKILLS = [
     ("言語", ["TypeScript", "JavaScript", "Python"]),
     ("フロントエンド", ["Next.js", "React", "Vite", "Tailwind CSS", "PWA"]),
-    ("バックエンド", ["Supabase", "PostGIS", "Firebase", "Node.js"]),
+    ("バックエンド", ["Supabase", "PostGIS", "Firebase", "Convex", "Node.js"]),
     ("地図・GIS", ["Mapbox GL JS", "位置情報・GPS"]),
     ("アプリ", ["Electron"]),
-    ("AI", ["Groq API", "Gemini API"]),
+    ("AI", ["Claude API", "Groq API", "Gemini API"]),
     ("インフラ", ["Vercel", "Docker", "GitHub Actions"]),
 ]
 
