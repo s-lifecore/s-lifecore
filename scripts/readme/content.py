@@ -79,10 +79,10 @@ PROJECTS = [
     },
     {
         "id": "michikusa",
-        "title": "Michikusa Memory",
-        "href": None,
-        "lang": "",
-        "summary": "ふとした散歩の時間を冒険に変え、その一瞬を思い出に残すアプリ。",
+        "title": "みちくさメモリー",
+        "href": "https://github.com/s-lifecore/michikusa-memory",
+        "lang": "Next.js",
+        "summary": "AIが出すミッションで日常の散歩を冒険に変え、写真とともに「冒険の書」に残す位置情報PWA。",
     },
     {
         "id": "pref-city-api",
