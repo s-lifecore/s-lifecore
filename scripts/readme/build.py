@@ -12,8 +12,8 @@
 from __future__ import annotations
 
 import base64
-import math
-import random
+import io
+import json
 from html import escape
 
 import content as C
@@ -37,97 +37,10 @@ from common import (
     text_w,
     wrap,
 )
+from mapart import map_panel
+import mascot
 
 ARROW_NE = "M3 11 11 3M5 3h6v6"  # ↗（12×12、線で描く）
-
-# ---------------------------------------------------------------------------
-# 地図のモチーフ（等高線・道・歩いた軌跡・ピン）
-# ---------------------------------------------------------------------------
-
-
-def contour(cx, cy, r, seed, n=72):
-    rnd = random.Random(seed)
-    a1, a2, p1, p2 = rnd.uniform(0.06, 0.12), rnd.uniform(0.03, 0.07), rnd.uniform(0, 6.3), rnd.uniform(0, 6.3)
-    pts = []
-    for i in range(n):
-        th = 2 * math.pi * i / n
-        rr = r * (1 + a1 * math.sin(3 * th + p1) + a2 * math.sin(5 * th + p2))
-        pts.append((cx + rr * math.cos(th), cy + rr * 0.78 * math.sin(th)))
-    return "M" + " ".join(f"{f(x)} {f(y)}" for x, y in pts) + "Z"
-
-
-def apple_trail(cx, cy, s, seed=7):
-    """歩いて描いたりんごの軌跡（少し揺らぐ折れ線）。始点は軸の付け根。"""
-    rnd = random.Random(seed)
-    pts = []
-    n = 46
-    for i in range(n + 1):
-        th = -math.pi / 2 + 2 * math.pi * i / n
-        # 上にくぼみ、下は少しすぼむ
-        r = 1 - 0.22 * max(0, -math.sin(th)) ** 6
-        x = math.cos(th) * r * (1 - 0.06 * max(0, math.sin(th)))
-        y = math.sin(th) * r * 0.92
-        j = 0.025 if 0 < i < n else 0
-        pts.append((cx + (x + rnd.uniform(-j, j)) * s, cy + (y + rnd.uniform(-j, j)) * s))
-    top = pts[0]
-    stem = [(top[0], top[1]), (top[0] + 0.05 * s, top[1] - 0.32 * s)]
-    leaf = [(top[0] + 0.03 * s, top[1] - 0.18 * s), (top[0] + 0.32 * s, top[1] - 0.36 * s),
-            (top[0] + 0.12 * s, top[1] - 0.12 * s)]
-    path = pts + stem[1:] + [stem[0]] + leaf + [(top[0], top[1])]
-    d = "M" + " L".join(f"{f(x)} {f(y)}" for x, y in path)
-    return d, pts[len(pts) // 3]
-
-
-def map_panel(svg: Svg, x, y, w, h, *, uid: str, animate=True, radius=12):
-    """角丸の地図パネル。地図の中身は panel の中に切り抜く。"""
-    c = svg.c
-    svg.defs.append(f'<clipPath id="clip-{uid}"><rect x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}" rx="{radius}"/></clipPath>')
-    svg.add(f'<rect x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}" rx="{radius}" fill="{c.surface}"/>')
-    g = [f'<g clip-path="url(#clip-{uid})">']
-    # 等高線
-    for k, (cx, cy, r0, seed) in enumerate([(x + w * 0.12, y + h * 0.95, h * 0.62, 3), (x + w * 0.96, y + h * 0.08, h * 0.42, 11)]):
-        for i in range(6):
-            g.append(f'<path d="{contour(cx, cy, r0 * (1 - i * 0.15), seed + i)}" fill="none" stroke="{c.muted}" stroke-opacity="0.35" stroke-width="1"/>')
-    # 道（太い道 2 本と細い道）
-    roads = [
-        (f"M{f(x - 10)} {f(y + h * 0.66)} C {f(x + w * 0.3)} {f(y + h * 0.58)}, {f(x + w * 0.6)} {f(y + h * 0.8)}, {f(x + w + 10)} {f(y + h * 0.7)}", 5),
-        (f"M{f(x + w * 0.72)} {f(y - 10)} C {f(x + w * 0.68)} {f(y + h * 0.4)}, {f(x + w * 0.8)} {f(y + h * 0.7)}, {f(x + w * 0.76)} {f(y + h + 10)}", 4),
-        (f"M{f(x + w * 0.2)} {f(y - 10)} L {f(x + w * 0.28)} {f(y + h + 10)}", 2),
-        (f"M{f(x - 10)} {f(y + h * 0.28)} L {f(x + w + 10)} {f(y + h * 0.2)}", 2),
-    ]
-    for d, sw in roads:
-        g.append(f'<path d="{d}" fill="none" stroke="{c.muted}" stroke-opacity="0.45" stroke-width="{sw + 2}" stroke-linecap="round"/>')
-        g.append(f'<path d="{d}" fill="none" stroke="{c.surface}" stroke-width="{sw}" stroke-linecap="round"/>')
-    # 歩いた軌跡（りんご）
-    s = min(w, h) * 0.3
-    acx, acy = x + w * 0.46, y + h * 0.54
-    d, here = apple_trail(acx, acy, s)
-    cls = f' class="trail-{uid}"' if animate else ""
-    g.append(f'<path d="{d}" pathLength="1" fill="none" stroke="{c.accent}" stroke-width="3" stroke-linecap="round" '
-             f'stroke-linejoin="round" stroke-dasharray="1 0"{cls}/>')
-    # 現在地のピン（軸の付け根）
-    sx, sy = acx, acy - 0.92 * s
-    g.append(f'<circle cx="{f(sx)}" cy="{f(sy)}" r="4" fill="{c.surface}" stroke="{c.accent}" stroke-width="2"/>')
-    px, py = here
-    pin = (f'<g class="pin-{uid}"><path d="M{f(px)} {f(py)} c -2 -6 -8 -9 -8 -15 a 8 8 0 0 1 16 0 c 0 6 -6 9 -8 15z" '
-           f'fill="{c.accent}"/><circle cx="{f(px)}" cy="{f(py - 15)}" r="3" fill="{c.surface}"/></g>')
-    if animate:
-        g.append(f'<circle cx="{f(px)}" cy="{f(py)}" r="4" fill="none" stroke="{c.accent}" stroke-width="1.5" class="ring-{uid}"/>')
-    g.append(pin)
-    g.append("</g>")
-    svg.add("".join(g))
-    svg.add(f'<rect x="{f(x + 0.5)}" y="{f(y + 0.5)}" width="{f(w - 1)}" height="{f(h - 1)}" rx="{radius}" fill="none" stroke="{c.line}"/>')
-    if animate:
-        svg.css.append(
-            f"@keyframes draw-{uid} {{ from {{ stroke-dasharray: 0 1; }} }}"
-            f" .trail-{uid} {{ animation: draw-{uid} 2.6s ease-in-out 0.4s both; }}"
-            f"@keyframes drop-{uid} {{ from {{ transform: translateY(-18px); opacity: 0; }} }}"
-            f" .pin-{uid} {{ animation: drop-{uid} 0.7s {EASE} 2.8s both; }}"
-            f"@keyframes ring-{uid} {{ 0% {{ transform: scale(1); opacity: 0.9; }} 70%, 100% {{ transform: scale(4.5); opacity: 0; }} }}"
-            f" .ring-{uid} {{ transform-box: fill-box; transform-origin: center; opacity: 0;"
-            f" animation: ring-{uid} 2.4s ease-out 3.4s infinite; }}"
-        )
-
 
 # ---------------------------------------------------------------------------
 # 図 1：冒頭
@@ -139,7 +52,7 @@ def hero(t: Tier, c: Theme) -> tuple[str, float]:
     narrow = t.kind == "narrow"
     if narrow:
         map_h = 128 if t.name == "xs" else 150
-        map_panel(svg, 0, 0, t.width, map_h, uid="hero")
+        map_panel(svg, 0, 0, t.width, map_h, uid="hero", seasonal=True, walker=True, place=C.PLACE)
         x, y, col = 0, map_h + 34, t.width
     else:
         mw = 300 if t.kind == "wide" else 214
@@ -194,7 +107,7 @@ def hero(t: Tier, c: Theme) -> tuple[str, float]:
     if not narrow:
         mh = max(height, 196)
         height = mh
-        map_panel(svg, t.width - mw, 0, mw, mh, uid="hero")
+        map_panel(svg, t.width - mw, 0, mw, mh, uid="hero", seasonal=True, walker=True, place=C.PLACE)
     svg.css.append(
         "@keyframes type { from { transform: scaleX(0); } }"
         " .tw { transform-box: fill-box; transform-origin: left; }"
@@ -311,14 +224,29 @@ def medal(svg: Svg, x, y, s, color):
             f'<circle cx="8" cy="10.5" r="2.4" fill="{svg.c.surface}"/></g>')
 
 
+_WEBP: dict[str, str] = {}
+
+
+def webp(name: str) -> str:
+    """サムネイルを WebP にして埋め込む（JPEG より軽い）。"""
+    if name not in _WEBP:
+        from PIL import Image
+
+        im = Image.open(SRC / name).convert("RGB")
+        buf = io.BytesIO()
+        im.save(buf, "WEBP", quality=78, method=6)
+        _WEBP[name] = base64.b64encode(buf.getvalue()).decode()
+    return _WEBP[name]
+
+
 def thumb(svg: Svg, w: dict, x, y, tw, th, uid):
     c = svg.c
     if w["thumb"].startswith("draw:"):
-        map_panel(svg, x, y, tw, th, uid=uid, animate=False, radius=10)
+        map_panel(svg, x, y, tw, th, uid=uid, animate=False, radius=10, walker=True)
         return
-    data = base64.b64encode((SRC / w["thumb"]).read_bytes()).decode()
+    data = webp(w["thumb"])
     svg.defs.append(f'<clipPath id="th-{uid}"><rect x="{f(x)}" y="{f(y)}" width="{f(tw)}" height="{f(th)}" rx="10"/></clipPath>')
-    svg.add(f'<image href="data:image/jpeg;base64,{data}" x="{f(x)}" y="{f(y)}" width="{f(tw)}" height="{f(th)}" '
+    svg.add(f'<image href="data:image/webp;base64,{data}" x="{f(x)}" y="{f(y)}" width="{f(tw)}" height="{f(th)}" '
             f'preserveAspectRatio="xMidYMid slice" clip-path="url(#th-{uid})"/>')
     svg.add(f'<rect x="{f(x + 0.5)}" y="{f(y + 0.5)}" width="{f(tw - 1)}" height="{f(th - 1)}" rx="10" fill="none" stroke="{c.line}"/>')
 
@@ -416,6 +344,102 @@ def project_card(t: Tier, c: Theme, p: dict, col: int, height: float | None = No
     return svg.render(h, f"{p['title']}{'（' + p['lang'] + '）' if p.get('lang') else ''}：{p['summary']}"), h
 
 
+
+# ---------------------------------------------------------------------------
+# 図 6a：desktop-mascot（キャラクターが README の中で歌う）
+# ---------------------------------------------------------------------------
+
+
+def mascot_card(t: Tier, c: Theme) -> tuple[str, float]:
+    m = C.MASCOT
+    svg = Svg(t, c)
+    pad = 18 if t.kind == "narrow" else 22
+    ch = {"xs": 112, "narrow": 128, "mid": 132, "wide": 140}[t.name]
+    cw = mascot.width_for(ch, 4)
+    side = t.kind != "narrow"
+    col = t.width - pad * 2 - (cw + 24 if side else 0)
+    lines = wrap(m["summary"], t.base, col)
+    note = wrap(m["note"], t.small, col, bold=True)
+    text_h = t.title + 12 + t.small * 1.6 + len(lines) * t.base * 1.6 + 10 + len(note) * t.small * 1.5
+    stage = ch + 34  # 音符が浮かぶぶんの余白
+    h = pad * 2 + (max(text_h, stage) if side else stage + 12 + text_h)
+    svg.add(f'<rect x="0.5" y="0.5" width="{t.width - 1}" height="{f(h - 1)}" rx="12" fill="{c.surface}" stroke="{c.line}"/>')
+    # 舞台（床の線）
+    if side:
+        sx = t.width - pad - cw
+        floor = h - pad
+        tx, ty = pad, pad
+    else:
+        sx = (t.width - cw) / 2
+        floor = pad + stage
+        tx, ty = pad, floor + 18
+    svg.add(f'<rect x="{f(sx - 8)}" y="{f(floor - 1)}" width="{f(cw + 16)}" height="1" fill="{c.line}"/>')
+    right = mascot.choir(svg, sx, floor, ch, gap=4)
+    mascot.notes(svg, sx + 10, right - 10, floor - ch - 6, count=5)
+    y = ty + t.title * 0.9
+    svg.text(tx, y, m["title"], size=t.title, weight="700")
+    ax = tx + text_w(m["title"], t.title, bold=True) + 8
+    svg.add(f'<path d="{ARROW_NE}" transform="translate({f(ax)} {f(y - t.title * 0.62)})" fill="none" stroke="{c.muted}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>')
+    y += t.small * 1.6
+    svg.add(f'<circle cx="{f(tx + 4)}" cy="{f(y - t.small * 0.35)}" r="4" fill="{c.accent}"/>')
+    svg.text(tx + 14, y, m["lang"], size=t.small, color=c.muted, mono=True)
+    y += t.base * 1.7
+    for line in lines:
+        svg.text(tx, y, line, size=t.base)
+        y += t.base * 1.6
+    y += 4
+    for line in note:
+        svg.text(tx, y, line, size=t.small, color=c.accent, weight="700")
+        y += t.small * 1.5
+    return svg.render(h, f"{m['title']}：{m['summary']}", "3人のミニキャラが、拍に合わせて揺れながら口パクとまばたきをしている。"), h
+
+
+# ---------------------------------------------------------------------------
+# 図 6b：Qiita の最新記事
+# ---------------------------------------------------------------------------
+
+
+def qiita_items() -> list[dict]:
+    p = SRC / "qiita.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+
+def clamp_lines(s: str, size: float, limit: float, n: int, bold: bool = False) -> list[str]:
+    lines = wrap(s, size, limit, bold=bold)
+    if len(lines) <= n:
+        return lines
+    last = lines[n - 1]
+    while last and text_w(last + "…", size, bold=bold) > limit:
+        last = last[:-1]
+    return lines[: n - 1] + [last + "…"]
+
+
+def article_row(t: Tier, c: Theme, a: dict, k: int) -> tuple[str, float]:
+    svg = Svg(t, c)
+    narrow = t.kind == "narrow"
+    date_w = 0 if narrow else 118
+    tx = date_w
+    y = 18
+    if narrow:
+        y += t.small
+        svg.text(0, y, a["date"].replace("-", "."), size=t.small, color=c.muted, mono=True)
+        y += t.small * 0.6
+    likes = f"♥ {a['likes']}"
+    lw = text_w(likes, t.small, mono=True) + 6
+    title = clamp_lines(a["title"], t.base, t.width - tx - lw - 18, 2, bold=True)
+    for i, line in enumerate(title):
+        y += t.base * (1.25 if i == 0 else 1.5)
+        if i == 0 and not narrow:
+            svg.text(0, y, a["date"].replace("-", "."), size=t.small, color=c.muted, mono=True)
+        svg.text(tx, y, line, size=t.base, weight="700")
+    svg.text(t.width, 18 + (t.small if narrow else t.base * 1.25), likes, size=t.small, color=c.accent, mono=True, anchor="end")
+    if a.get("tags"):
+        y += t.small * 1.7
+        svg.text(tx, y, "  ".join("#" + x for x in a["tags"]), size=t.small, color=c.muted, mono=True)
+    h = y + 18
+    svg.rule(h - 1)
+    return svg.render(h, f"{a['date']} {a['title']}（いいね {a['likes']}）"), h
+
 # ---------------------------------------------------------------------------
 # 図 7：コミュニティ・発信、技術（左に見出し、右に中身の表）
 # ---------------------------------------------------------------------------
@@ -498,17 +522,22 @@ def build() -> None:
                     for k, it in enumerate(row):
                         write(f"{prefix}-{it['id']}", t, th, fn(t, th, it, k, max(hs))[0])
 
+    articles = qiita_items()
     emit("hero", hero)
     emit("portfolio", banner)
     sections = [
-        ("works", 1, "受賞作品", None),
-        ("projects", 2, "個人開発", None),
-        ("activities", 3, "コミュニティ・発信", "企画と運営が得意です"),
-        ("skills", 4, "技術", None),
-        ("stats", 5, "GitHub での活動", "毎日自動で更新"),
+        ("works", "受賞作品", None),
+        ("projects", "個人開発", None),
+        ("activities", "コミュニティ・発信", "企画と運営が得意です"),
     ]
-    for key, num, title, note in sections:
+    if articles:
+        sections.append(("articles", "最新の記事", "Qiita から毎日自動で取得"))
+    sections += [("skills", "技術", None), ("stats", "GitHub での活動", "毎日自動で更新")]
+    for num, (key, title, note) in enumerate(sections, 1):
         emit(f"head-{key}", heading, num, title, note)
+    emit("mascot", mascot_card)
+    for k, a in enumerate(articles):
+        emit(f"article-{k}", article_row, a, k)
     emit_cards("work", work_card, C.WORKS, lambda t: t.columns)
     emit_cards("project", project_card, C.PROJECTS, lambda t: 1 if t.kind == "narrow" else 2)
     emit("activities", table, C.ACTIVITIES, "list")
@@ -545,9 +574,13 @@ def build() -> None:
         head("works", "受賞作品"),
         "<p>" + "".join(card(f"work-{w['id']}", w.get("href"), f"{w['title']}：{w['summary']} {w['prize']}", work_w) for w in C.WORKS) + "</p>",
         head("projects", "個人開発"),
+        f'<p><a href="{escape(C.MASCOT["href"])}">{picture_set("mascot", C.MASCOT["title"] + "：" + C.MASCOT["summary"])}</a></p>',
         "<p>" + "".join(card(f"project-{p['id']}", p.get("href"), f"{p['title']}：{p['summary']}", half) for p in C.PROJECTS) + "</p>",
         head("activities", "コミュニティ・発信"),
         f"<p>{picture_set('activities', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.ACTIVITIES))}</p>",
+        *([head("articles", "最新の記事"), "<p>" + "".join(
+            f'<a href="{escape(a["url"])}">{picture_set(f"article-{k}", a["date"] + " " + a["title"])}</a>'
+            for k, a in enumerate(articles)) + "</p>"] if articles else []),
         head("skills", "技術"),
         f"<p>{picture_set('skills', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.SKILLS))}</p>",
         head("stats", "GitHub での活動"),

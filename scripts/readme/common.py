@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from html import escape
 from pathlib import Path
 
+import fonts
+
 ROOT = Path(__file__).resolve().parents[2]
 SRC = Path(__file__).resolve().parent / "src"
 OUT = ROOT / "assets" / "readme"
@@ -67,11 +69,12 @@ THEMES = [
 ]
 
 SANS = (
+    f"{fonts.FAMILY}, "
     '-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, '
     '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, '
     '"Noto Sans JP", "Noto Sans CJK JP", sans-serif'
 )
-MONO = 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'
+MONO = f"{fonts.MONO_FAMILY}, " + 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace'
 EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 
 # ---------------------------------------------------------------------------
@@ -79,7 +82,11 @@ EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
 # ---------------------------------------------------------------------------
 
 
-def char_w(ch: str, mono: bool = False) -> float:
+def char_w(ch: str, mono: bool = False, weight=None) -> float:
+    a = fonts.advance(ch, fonts.face_of(weight, mono))
+    if a is not None:
+        return a
+    # フォントが見つからないときの見積もり（和文は全角 1 字。欧文は広めに見積もる）
     if ord(ch) > 0x2E7F:
         return 1.0
     if mono:
@@ -99,8 +106,10 @@ def char_w(ch: str, mono: bool = False) -> float:
     return 0.57
 
 
-def text_w(s: str, size: float, mono: bool = False, bold: bool = False) -> float:
-    return sum(char_w(c, mono) for c in s) * size * (1.06 if bold else 1.0)
+def text_w(s: str, size: float, mono: bool = False, bold: bool = False, weight=None) -> float:
+    weight = weight or (700 if bold else 400)
+    w = sum(char_w(c, mono, weight) for c in s) * size
+    return w if fonts.available() else w * (1.06 if int(weight) >= 600 else 1.0)
 
 
 try:
@@ -175,6 +184,10 @@ class Svg:
         self.body: list[str] = []
         self.css: list[str] = []
         self.defs: list[str] = []
+        self.used: dict[str, set[str]] = {}
+
+    def use(self, s: str, weight=None, mono: bool = False) -> None:
+        self.used.setdefault(fonts.face_of(weight, mono), set()).update(s)
 
     def add(self, s: str) -> None:
         self.body.append(s)
@@ -188,25 +201,28 @@ class Svg:
         if anchor:
             attrs.append(f'text-anchor="{anchor}"')
         if mono:
-            attrs.append(f"font-family='{MONO}'")
+            # <style> の text { font-family } に負けないよう、style 属性で指定する
+            attrs.append(f"style='font-family: {MONO}'")
         if spacing:
             attrs.append(f'letter-spacing="{spacing}"')
         if cls:
             attrs.append(f'class="{cls}"')
+        self.use(s, weight, mono)
         self.add(f"<text {' '.join(attrs)}>{escape(s)}</text>")
 
     def rule(self, y, x1=0.0, x2=None, color=None):
         x2 = self.w if x2 is None else x2
         self.add(f'<rect x="{f(x1)}" y="{f(y)}" width="{f(x2 - x1)}" height="1" fill="{color or self.c.line}"/>')
 
-    def render(self, height: float, label: str) -> str:
-        css = "\n".join(self.css)
+    def render(self, height: float, label: str, desc: str | None = None) -> str:
+        css = fonts.font_face_css(self.used) + "\n" + "\n".join(self.css)
         reduce = "@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }" if self.css else ""
         defs = f"<defs>{''.join(self.defs)}</defs>" if self.defs else ""
         w, h = f(self.w), f(height)
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-            f'role="img" aria-label="{escape(label)}">'
+            f'role="img" aria-labelledby="t" aria-describedby="d">'
+            f'<title id="t">{escape(label)}</title><desc id="d">{escape(desc or label)}</desc>'
             f"<style>text {{ font-family: {SANS}; fill: {self.c.fg}; }}\n{css}\n{reduce}</style>"
             f"{defs}{''.join(self.body)}</svg>\n"
         )

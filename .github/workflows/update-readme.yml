@@ -1,0 +1,55 @@
+name: Update profile README
+
+on:
+  schedule:
+    - cron: "0 3 * * *" # 毎日 JST 12:00（活動の図・Qiita の記事・季節を更新）
+  push:
+    branches: [main]
+    paths: ["scripts/readme/**"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install fonts and packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q fonts-noto-cjk fonts-noto-cjk-extra
+          pip install -q fonttools brotli budoux pillow
+
+      - name: Terrain (only once)
+        run: |
+          if [ ! -f scripts/readme/src/terrain.json ]; then
+            python scripts/readme/terrain.py || echo "地形を取得できませんでした。手作りの等高線で続けます"
+          fi
+
+      - name: Qiita articles
+        run: python scripts/readme/qiita.py
+
+      - name: GitHub activity
+        run: python scripts/readme/stats.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Figures and README
+        run: python scripts/readme/build.py
+
+      - name: Minify SVG
+        run: npx -y svgo@3 -q -f assets/readme --config svgo.config.mjs
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add README.md assets/readme scripts/readme/src
+          git commit -m "chore: update profile README [skip ci]" || exit 0
+          git push

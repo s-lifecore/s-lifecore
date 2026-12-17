@@ -52,15 +52,17 @@ WORKS = [
     },
 ]
 
+# 個人開発の先頭に置く、キャラクターが歌うカード
+MASCOT = {
+    "title": "desktop-mascot",
+    "href": "https://github.com/s-lifecore/desktop-mascot",
+    "lang": "Electron",
+    "summary": "曲に合わせて歌うミニキャラを、デスクトップに常駐させるWindowsアプリ。インストーラーと自動アップデートで配布しています。",
+    "note": "アプリと同じしくみで、この図の中でも歌っています",
+}
+
 # 個人開発（サムネイルなし）
 PROJECTS = [
-    {
-        "id": "desktop-mascot",
-        "title": "desktop-mascot",
-        "href": "https://github.com/s-lifecore/desktop-mascot",
-        "lang": "Electron",
-        "summary": "曲に合わせて歌うミニキャラを、デスクトップに常駐させるWindowsアプリ。",
-    },
     {
         "id": "michikusa",
         "title": "Michikusa Memory",
@@ -108,3 +110,10 @@ SKILLS = [
     ("AI", ["Groq API", "Gemini API"]),
     ("インフラ", ["Vercel", "Docker", "GitHub Actions"]),
 ]
+
+# Qiita の最新記事（qiita.py が毎日取ってくる）
+QIITA_USER = "takumi1227"
+QIITA_COUNT = 3
+
+# 冒頭の地図の季節（build.py が実行した日の日本時間で決める）
+PLACE = "金沢"

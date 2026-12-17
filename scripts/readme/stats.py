@@ -13,14 +13,17 @@ import urllib.request
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+import math
+
 from common import OUT, THEMES, TIERS, Svg, Theme, Tier, check, f, text_w
+from mapart import _terrain_paths, terrain
 from content import USER
 
 QUERY = """
 query($login: String!) {
   user(login: $login) {
     contributionsCollection {
-      contributionCalendar { totalContributions weeks { contributionDays { contributionCount } } }
+      contributionCalendar { totalContributions weeks { firstDay contributionDays { contributionCount } } }
       restrictedContributionsCount
       commitContributionsByRepository(maxRepositories: 100) {
         repository { isPrivate }
@@ -64,7 +67,8 @@ def fetch() -> dict:
     if rest > 0.005:
         top.append(("その他", rest))
     cc = u["contributionsCollection"]
-    weeks = [sum(d["contributionCount"] for d in w["contributionDays"]) for w in cc["contributionCalendar"]["weeks"]]
+    weeks = [{"start": w["firstDay"], "count": sum(d["contributionCount"] for d in w["contributionDays"])}
+             for w in cc["contributionCalendar"]["weeks"]]
     return {
         "contributions": cc["contributionCalendar"]["totalContributions"] - cc["restrictedContributionsCount"],
         "commits": sum(r["contributions"]["totalCount"] for r in cc["commitContributionsByRepository"] if not r["repository"]["isPrivate"]),
@@ -72,6 +76,73 @@ def fetch() -> dict:
         "weeks": weeks[-52:],
         "langs": top,
     }
+
+
+def route(svg: Svg, y: float, weeks: list[dict]) -> float:
+    t, c = svg.t, svg.c
+    W = t.width
+    svg.text(0, y, "1年の道のり", size=t.small, weight="700")
+    total = sum(w["count"] for w in weeks)
+    svg.text(W, y, f"1週＝1地点・円の大きさがその週の量", size=t.small, color=c.muted, anchor="end") if t.kind != "narrow" else None
+    y += 12
+    rows, per = 4, 13
+    weeks = weeks[-rows * per:]
+    row_h = {"xs": 58, "narrow": 62, "mid": 66, "wide": 70}[t.name]
+    pad_x = row_h / 2 + 12
+    h = rows * row_h + 18
+    top = y
+    # 背景は地図のパネル（等高線だけ）
+    svg.add(f'<rect x="0" y="{f(top)}" width="{W}" height="{f(h)}" rx="12" fill="{c.surface}"/>')
+    if terrain():
+        thin, thick = _terrain_paths(0, top, W, h)
+        svg.defs.append(f'<clipPath id="rc"><rect x="0" y="{f(top)}" width="{W}" height="{f(h)}" rx="12"/></clipPath>')
+        svg.add(f'<g clip-path="url(#rc)" opacity="0.7"><path d="{" ".join(thin)}" fill="none" stroke="{c.muted}" stroke-opacity="0.25" stroke-width="0.8"/>'
+                f'<path d="{" ".join(thick)}" fill="none" stroke="{c.muted}" stroke-opacity="0.4" stroke-width="1.2"/></g>')
+    svg.add(f'<rect x="0.5" y="{f(top + 0.5)}" width="{W - 1}" height="{f(h - 1)}" rx="12" fill="none" stroke="{c.line}"/>')
+    step = (W - pad_x * 2) / (per - 1)
+    pts = []
+    for i in range(len(weeks)):
+        r, k = divmod(i, per)
+        x = pad_x + (k if r % 2 == 0 else per - 1 - k) * step
+        pts.append((x, top + 26 + r * row_h + row_h * 0.35))
+    # 道（行の端は半円でつなぐ）
+    d = f"M{f(pts[0][0])} {f(pts[0][1])}"
+    for i in range(1, len(pts)):
+        (x0, y0), (x1, y1) = pts[i - 1], pts[i]
+        if y1 != y0:
+            sweep = 1 if x0 > W / 2 else 0
+            d += f" A {f((y1 - y0) / 2)} {f((y1 - y0) / 2)} 0 0 {sweep} {f(x1)} {f(y1)}"
+        else:
+            d += f" L {f(x1)} {f(y1)}"
+    svg.add(f'<path d="{d}" fill="none" stroke="{c.line}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>')
+    svg.add(f'<path d="{d}" pathLength="1" fill="none" stroke="{c.accent}" stroke-width="2.5" stroke-linecap="round" '
+            f'stroke-linejoin="round" stroke-dasharray="1 0" class="road"/>')
+    mx = max((w["count"] for w in weeks), default=0) or 1
+    last_month = None
+    for i, (w, (x, yy)) in enumerate(zip(weeks, pts)):
+        v = w["count"]
+        month = int(w["start"][5:7])
+        if month != last_month:
+            if last_month is not None or i == 0:
+                svg.text(x, yy - 14, f"{month}月", size=t.small, color=c.muted, anchor="middle")
+            last_month = month
+        if v:
+            r = 2.6 + 6 * math.sqrt(v / mx)
+            svg.add(f'<circle cx="{f(x)}" cy="{f(yy)}" r="{f(r)}" fill="{c.accent}" fill-opacity="0.85" class="dot" style="animation-delay:{f(0.4 + 2.4 * i / len(pts))}s"/>')
+        else:
+            svg.add(f'<circle cx="{f(x)}" cy="{f(yy)}" r="2.4" fill="{c.surface}" stroke="{c.muted}" stroke-opacity="0.6"/>')
+    px, py = pts[-1]
+    svg.add(f'<g class="pin"><path d="M{f(px)} {f(py - 4)} c -2 -6 -8 -9 -8 -15 a 8 8 0 0 1 16 0 c 0 6 -6 9 -8 15z" fill="{c.fg}"/>'
+            f'<circle cx="{f(px)}" cy="{f(py - 19)}" r="3" fill="{c.surface}"/></g>')
+    lx = px - 14 if px > W / 2 else px + 14
+    svg.text(lx, py + 18, "今週", size=t.small, weight="700", anchor="end" if px > W / 2 else "start")
+    svg.css.append(
+        "@keyframes road { from { stroke-dasharray: 0 1; } } .road { animation: road 2.8s ease-in-out 0.3s both; }"
+        "@keyframes dot { from { transform: scale(0); } } .dot { transform-box: fill-box; transform-origin: center; animation: dot 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }"
+        "@keyframes pin { from { transform: translateY(-16px); opacity: 0; } } .pin { animation: pin 0.7s cubic-bezier(0.22, 1, 0.36, 1) 3.1s both; }"
+    )
+    _ = total
+    return top + h + 30
 
 
 def draw(t: Tier, c: Theme, s: dict) -> str:
@@ -98,19 +169,8 @@ def draw(t: Tier, c: Theme, s: dict) -> str:
             svg.text(x, y + big + t.small * 1.7, label, size=t.small, weight="700")
             svg.text(x, y + big + t.small * 3.2, note, size=t.small, color=c.muted)
         y += big + t.small * 3.4 + 26
-    # 週ごとのコントリビューション（52 週）
-    svg.text(0, y, "週ごとのコントリビューション", size=t.small, weight="700")
-    y += 12
-    bh = 54
-    wk = s["weeks"] or [0]
-    mx = max(wk) or 1
-    step = W / len(wk)
-    bw = max(1.5, step - (2 if step > 6 else 1))
-    for i, v in enumerate(wk):
-        h = max(2, bh * v / mx) if v else 2
-        op = 1 if v else 0.25
-        svg.add(f'<rect x="{f(i * step)}" y="{f(y + bh - h)}" width="{f(bw)}" height="{f(h)}" rx="1" fill="{c.accent if v else c.line}" opacity="{op}" class="wb" style="animation-delay:{f(0.01 * i)}s"/>')
-    y += bh + 30
+    # 1 年の道のり：52 週を地図の上の 1 本の道にして、今週の位置にピンを立てる
+    y = route(svg, y, s["weeks"])
     # 言語
     svg.text(0, y, "よく使う言語", size=t.small, weight="700")
     if t.kind != "narrow":
@@ -132,7 +192,6 @@ def draw(t: Tier, c: Theme, s: dict) -> str:
     y += ((len(s["langs"]) - 1) // ncol + 1) * t.small * 1.9
     jst = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
     svg.text(W, y + 4, f"更新 {jst}", size=t.small, color=c.muted, anchor="end")
-    svg.css.append("@keyframes up { from { transform: scaleY(0); } } .wb { transform-box: fill-box; transform-origin: bottom; animation: up 0.8s cubic-bezier(0.22, 1, 0.36, 1) both; }")
     return svg.render(y + 12, f"GitHub での活動：過去1年のコントリビューション {s['contributions']}、公開リポジトリ {s['repos']}")
 
 
