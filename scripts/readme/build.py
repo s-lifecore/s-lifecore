@@ -234,7 +234,7 @@ def webp(name: str) -> str:
 
         im = Image.open(SRC / name).convert("RGB")
         buf = io.BytesIO()
-        im.save(buf, "WEBP", quality=78, method=6)
+        im.save(buf, "WEBP", quality=70, method=6)
         _WEBP[name] = base64.b64encode(buf.getvalue()).decode()
     return _WEBP[name]
 
@@ -554,12 +554,12 @@ def build() -> None:
     half = {"wide": "49.9%", "mid": "49.9%"}
     work_w = {"wide": "49.9%"}
 
-    def card(name: str, href: str | None, alt: str, widths) -> str:
-        pic = picture_set(name, alt, widths)
+    def card(name: str, href: str | None, alt: str, widths, load: str = "lazy") -> str:
+        pic = picture_set(name, alt, widths, load)
         return f'<a href="{escape(href)}">{pic}</a>' if href else pic
 
     def head(key: str, title: str) -> str:
-        return f"<p>{picture_set(f'head-{key}', title)}</p>"
+        return f"<p>{picture_set(f'head-{key}', title, load='eager' if key == 'works' else 'lazy')}</p>"
 
     links = "&nbsp;".join(
         f'<a href="{escape(href)}"><picture><source media="(prefers-color-scheme: dark)" srcset="{REL}/link-{key}-dark.svg">'
@@ -568,23 +568,23 @@ def build() -> None:
     )
     md = [
         "<!-- このファイルは scripts/readme/build.py が生成します。直接編集せず content.py を直してください。 -->",
-        f"<p>{picture_set('hero', f'{C.NAME}（{C.NAME_JA}）— {C.AFFILIATION}。{C.INTRO}')}</p>",
+        f"<p>{picture_set('hero', f'{C.NAME}（{C.NAME_JA}）— {C.AFFILIATION}。{C.INTRO}', load='high')}</p>",
         f"<p>{links}</p>",
         f'<p><a href="{escape(C.PORTFOLIO["href"])}">{picture_set("portfolio", "ポートフォリオ：" + C.PORTFOLIO["note"])}</a></p>',
         head("works", "受賞作品"),
-        "<p>" + "".join(card(f"work-{w['id']}", w.get("href"), f"{w['title']}：{w['summary']} {w['prize']}", work_w) for w in C.WORKS) + "</p>",
+        "<p>" + "".join(card(f"work-{w['id']}", w.get("href"), f"{w['title']}：{w['summary']} {w['prize']}", work_w, "eager") for w in C.WORKS) + "</p>",
         head("projects", "個人開発"),
-        f'<p><a href="{escape(C.MASCOT["href"])}">{picture_set("mascot", C.MASCOT["title"] + "：" + C.MASCOT["summary"])}</a></p>',
+        f'<p><a href="{escape(C.MASCOT["href"])}">{picture_set("mascot", C.MASCOT["title"] + "：" + C.MASCOT["summary"], load="lazy")}</a></p>',
         "<p>" + "".join(card(f"project-{p['id']}", p.get("href"), f"{p['title']}：{p['summary']}", half) for p in C.PROJECTS) + "</p>",
         head("activities", "コミュニティ・発信"),
-        f"<p>{picture_set('activities', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.ACTIVITIES))}</p>",
+        f"<p>{picture_set('activities', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.ACTIVITIES), load='lazy')}</p>",
         *([head("articles", "最新の記事"), "<p>" + "".join(
-            f'<a href="{escape(a["url"])}">{picture_set(f"article-{k}", a["date"] + " " + a["title"])}</a>'
+            f'<a href="{escape(a["url"])}">{picture_set(f"article-{k}", a["date"] + " " + a["title"], load="lazy")}</a>'
             for k, a in enumerate(articles)) + "</p>"] if articles else []),
         head("skills", "技術"),
-        f"<p>{picture_set('skills', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.SKILLS))}</p>",
+        f"<p>{picture_set('skills', '、'.join(f'{a}：' + '・'.join(b) for a, b in C.SKILLS), load='lazy')}</p>",
         head("stats", "GitHub での活動"),
-        f"<p>{picture_set('stats', 'GitHub での活動（過去1年のコントリビューション、公開リポジトリ、よく使う言語）')}</p>",
+        f"<p>{picture_set('stats', 'GitHub での活動（過去1年のコントリビューション、公開リポジトリ、よく使う言語）', load='lazy')}</p>",
     ]
     (ROOT / "README.md").write_text("\n\n".join(md) + "\n", encoding="utf-8")
     check()

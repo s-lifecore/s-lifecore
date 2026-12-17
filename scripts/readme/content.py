@@ -131,3 +131,8 @@ QIITA_COUNT = 3
 
 # 冒頭の地図の季節（build.py が実行した日の日本時間で決める）
 PLACE = "金沢"
+
+# 図の置き場所。空なら README からの相対パス（GitHub が raw.githubusercontent.com へ転送する）。
+# 例："https://raw.githubusercontent.com/s-lifecore/s-lifecore/main/" にすると転送を 1 回省ける。
+# 変えたら DevTools で LCP を測り比べて、速いほうを残す。
+ASSET_BASE = ""

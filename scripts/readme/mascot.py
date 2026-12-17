@@ -35,10 +35,12 @@ def image(name: str, height: int) -> tuple[str, int, int, str]:
     (x1, y1), (x2, y2) = cfg["eyes"]
     r, g, b, _ = im.getpixel((round((x1 + x2) / 2), round((y1 + y2) / 2)))
     skin = f"#{r:02x}{g:02x}{b:02x}"
-    w = round(im.width * height * 2 / im.height)
-    small = im.resize((w, height * 2), Image.LANCZOS)
+    # 表示の 1.5 倍の解像度（高精細な画面でもにじまず、2 倍より 4 割ほど軽い）
+    hh = round(height * 1.5)
+    w = round(im.width * hh / im.height)
+    small = im.resize((w, hh), Image.LANCZOS)
     buf = io.BytesIO()
-    small.save(buf, "WEBP", quality=88, method=6)
+    small.save(buf, "WEBP", quality=72, method=6)
     return base64.b64encode(buf.getvalue()).decode(), im.width, im.height, skin
 
 

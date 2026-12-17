@@ -36,7 +36,7 @@ def contour(cx, cy, r, seed, n=72):
         th = 2 * math.pi * i / n
         rr = r * (1 + a1 * math.sin(3 * th + p1) + a2 * math.sin(5 * th + p2))
         pts.append((cx + rr * math.cos(th), cy + rr * 0.78 * math.sin(th)))
-    return "M" + " ".join(f"{f(x)} {f(y)}" for x, y in pts) + "Z"
+    return "M" + " ".join(f"{x:.1f} {y:.1f}" for x, y in pts) + "Z"
 
 
 def apple_trail(cx, cy, s, seed=7):
@@ -72,7 +72,7 @@ def _terrain_paths(x, y, w, h) -> tuple[list[str], list[str]]:
     ox, oy = x + (w - sw) / 2, y + (h - sh) / 2
     thin, thick = [], []
     for line in t["lines"]:
-        d = "M" + " L".join(f"{f(ox + px * sw)} {f(oy + py * sh)}" for px, py in line["pts"])
+        d = "M" + " L".join(f"{ox + px * sw:.1f} {oy + py * sh:.1f}" for px, py in line["pts"])
         (thick if line["index"] else thin).append(d)
     return thin, thick
 
@@ -88,7 +88,7 @@ def map_panel(svg: Svg, x, y, w, h, *, uid: str, animate=True, radius=12, season
         f'<mask id="vm-{uid}" maskUnits="userSpaceOnUse" x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}">'
         f'<rect x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}" fill="url(#vg-{uid})"/></mask>'
         # 紙の質感
-        f'<filter id="grain-{uid}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4"/>'
+        f'<filter id="grain-{uid}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="4"/>'
         f'<feColorMatrix values="0 0 0 0 {_rgb01(c.fg)} 0 0 0 0 {_rgb01(c.fg, 1)} 0 0 0 0 {_rgb01(c.fg, 2)} 0 0 0 0.9 -0.42"/></filter>'
         # ピンのまわりの光
         f'<radialGradient id="glow-{uid}"><stop offset="0%" stop-color="{c.accent}" stop-opacity="0.35"/><stop offset="100%" stop-color="{c.accent}" stop-opacity="0"/></radialGradient>'
@@ -105,9 +105,10 @@ def map_panel(svg: Svg, x, y, w, h, *, uid: str, animate=True, radius=12, season
         for cx, cy, r0, seed in [(x + w * 0.12, y + h * 0.95, h * 0.62, 3), (x + w * 0.96, y + h * 0.08, h * 0.42, 11)]:
             for i in range(6):
                 (thick if i == 0 else thin).append(contour(cx, cy, r0 * (1 - i * 0.15), seed + i))
-    lines = (f'<path d="{" ".join(thin)}" fill="none" stroke="{c.muted}" stroke-opacity="0.38" stroke-width="0.9"/>'
-             f'<path d="{" ".join(thick)}" fill="none" stroke="{c.muted}" stroke-opacity="0.6" stroke-width="1.4"/>')
-    g.append(f'<g mask="url(#vm-{uid})">{lines}</g>')
+    # 線の形は 1 回だけ書き、色は <use> 側で決める（光の帯でも同じ線を使い回す）
+    svg.defs.append(f'<g id="cl-{uid}" fill="none"><path d="{" ".join(thin)}" stroke-opacity="0.38" stroke-width="0.9"/>'
+                    f'<path d="{" ".join(thick)}" stroke-opacity="0.6" stroke-width="1.4"/></g>')
+    g.append(f'<g mask="url(#vm-{uid})"><use href="#cl-{uid}" stroke="{c.muted}"/></g>')
     if animate:
         # 等高線の上を光の帯が通り過ぎる
         band = max(w, h) * 0.5
@@ -117,8 +118,7 @@ def map_panel(svg: Svg, x, y, w, h, *, uid: str, animate=True, radius=12, season
             f'<mask id="sm-{uid}" maskUnits="userSpaceOnUse" x="{f(x)}" y="{f(y)}" width="{f(w)}" height="{f(h)}">'
             f'<rect class="sweep-{uid}" x="{f(x - band)}" y="{f(y - h)}" width="{f(band)}" height="{f(h * 3)}" fill="url(#sg-{uid})"/></mask>'
         )
-        hl = lines.replace(f'stroke="{c.muted}"', f'stroke="{c.accent}"')
-        g.append(f'<g mask="url(#sm-{uid})">{hl}</g>')
+        g.append(f'<g mask="url(#sm-{uid})"><use href="#cl-{uid}" stroke="{c.accent}"/></g>')
         svg.css.append(
             f"@keyframes sweep-{uid} {{ 0% {{ transform: translateX(0); }} 45%, 100% {{ transform: translateX({f(w + band * 2)}px); }} }}"
             f" .sweep-{uid} {{ animation: sweep-{uid} 9s ease-in-out 3.2s infinite; }}"
@@ -201,48 +201,43 @@ def _rgb01(hex_: str, k: int = 0) -> str:
 
 
 def _season(svg: Svg, x, y, w, h, uid, animate) -> str:
-    """季節の演出。冬は雪、春は桜の花びら、夏はほたる、秋は落ち葉。"""
+    """季節の演出。冬は雪、春は桜の花びら、夏はほたる、秋は落ち葉。
+
+    粒ごとの違い（揺れ・速さ・始まり）は style の CSS 変数で渡し、@keyframes は 1 つだけにする（図を軽くするため）。
+    """
+    if not animate:
+        return ""
     c = svg.c
     sea = season()
     rnd = random.Random(sea + uid)
     dark = c.name == "dark"
-    n = max(10, int(w * h / 2600))
+    n = max(10, min(26, int(w * h / 2600)))
+    shapes = {
+        "winter": f'<circle r="2" fill="{"#e8eef5" if dark else "#9fb3c8"}"/>',
+        "spring": f'<path d="M0 -3.2C2.6 -2.4 2.6 2 0 3.2C-2.6 2 -2.6 -2.4 0 -3.2z" fill="{"#f3b6c7" if dark else "#ee9fb5"}"/>',
+        "autumn": '<path d="M0 -4C3 -2 3 2 0 4C-3 2 -3 -2 0 -4z" fill="#d9822b"/>',
+        "summer": '<circle r="2" fill="#d6f06a"/><circle r="6" fill="#d6f06a" opacity="0.25"/>',
+    }
+    svg.defs.append(f'<g id="p-{uid}">{shapes[sea]}</g>')
     out = []
-    css = []
     for i in range(n):
-        px, py = x + rnd.uniform(0, w), y + rnd.uniform(0, h)
+        px = x + rnd.uniform(0, w)
         dur, delay = rnd.uniform(7, 13), -rnd.uniform(0, 13)
-        drift = rnd.uniform(-24, 24)
-        if sea == "winter":
-            r = rnd.uniform(1.2, 2.6)
-            shape = f'<circle cx="0" cy="0" r="{f(r)}" fill="{"#e8eef5" if dark else "#9fb3c8"}" opacity="{f(rnd.uniform(0.55, 0.95))}"/>'
-            move = f"translate({f(drift)}px, {f(h + 20)}px)"
-        elif sea == "spring":
-            shape = (f'<path d="M0 -3.2 C 2.6 -2.4 2.6 2 0 3.2 C -2.6 2 -2.6 -2.4 0 -3.2z" transform="rotate({rnd.randint(0, 180)})" '
-                     f'fill="{"#f3b6c7" if dark else "#ee9fb5"}" opacity="0.9"/>')
-            move = f"translate({f(drift * 1.6)}px, {f(h + 20)}px) rotate(260deg)"
-        elif sea == "autumn":
-            col = rnd.choice(["#d9822b", "#c8553d", "#e0a43a"])
-            shape = (f'<path d="M0 -4 C 3 -2 3 2 0 4 C -3 2 -3 -2 0 -4z M0 -4 L0 4" transform="rotate({rnd.randint(0, 180)})" '
-                     f'fill="{col}" stroke="{col}" stroke-width="0.6" opacity="0.9"/>')
-            move = f"translate({f(drift * 1.4)}px, {f(h + 20)}px) rotate(320deg)"
-        else:  # summer：ほたる（その場で明滅しながら漂う）
-            shape = f'<circle r="2" fill="#d6f06a"/><circle r="6" fill="#d6f06a" opacity="0.25"/>'
-            move = f"translate({f(drift)}px, {f(rnd.uniform(-20, 20))}px)"
-        if sea != "summer":
-            py = y - 12 - rnd.uniform(0, h * 0.3)
-        cls = f"sz-{uid}-{i}"
-        out.append(f'<g transform="translate({f(px)} {f(py)})"><g class="{cls}">{shape}</g></g>')
-        if animate:
-            if sea == "summer":
-                css.append(f"@keyframes {cls} {{ 0%, 100% {{ transform: translate(0,0); opacity: 0.2; }} 50% {{ transform: {move}; opacity: 1; }} }}"
-                           f" .{cls} {{ animation: {cls} {f(dur * 0.6)}s ease-in-out {f(delay)}s infinite; }}")
-            else:
-                css.append(f"@keyframes {cls} {{ to {{ transform: {move}; }} }}"
-                           f" .{cls} {{ animation: {cls} {f(dur)}s linear {f(delay)}s infinite; }}")
-    if not animate:
-        return ""
-    svg.css.extend(css)
+        dx = rnd.uniform(-24, 24) * (1.5 if sea in ("spring", "autumn") else 1)
+        sc = rnd.uniform(0.6, 1.25)
+        if sea == "summer":
+            py, dy, dur = y + rnd.uniform(0, h), rnd.uniform(-20, 20), dur * 0.6
+        else:
+            py, dy = y - 12 - rnd.uniform(0, h * 0.3), h + 20
+        style = f"--dx:{dx:.0f}px;--dy:{dy:.0f}px;animation-duration:{dur:.1f}s;animation-delay:{delay:.1f}s"
+        out.append(f'<g transform="translate({px:.1f} {py:.1f}) scale({sc:.2f})"><use href="#p-{uid}" class="sz" style="{style}"/></g>')
+    if sea == "summer":
+        svg.css.append("@keyframes sz { 0%, 100% { transform: translate(0, 0); opacity: 0.2; } 50% { transform: translate(var(--dx), var(--dy)); opacity: 1; } }"
+                       " .sz { animation: sz 6s ease-in-out infinite; }")
+    else:
+        spin = "0deg" if sea == "winter" else "300deg"
+        svg.css.append(f"@keyframes sz {{ to {{ transform: translate(var(--dx), var(--dy)) rotate({spin}); }} }}"
+                       " .sz { animation: sz 10s linear infinite; }")
     # 動きを止めたときは季節の粒を隠す（止まった雪は汚れに見えるため）
-    svg.css.append(f"@media (prefers-reduced-motion: reduce) {{ [class^='sz-{uid}'] {{ display: none; }} }}")
+    svg.css.append("@media (prefers-reduced-motion: reduce) { .sz { display: none; } }")
     return "".join(out)

@@ -12,7 +12,11 @@ import fonts
 ROOT = Path(__file__).resolve().parents[2]
 SRC = Path(__file__).resolve().parent / "src"
 OUT = ROOT / "assets" / "readme"
-REL = "assets/readme"
+try:
+    from content import ASSET_BASE
+except ImportError:
+    ASSET_BASE = ""
+REL = f"{ASSET_BASE}assets/readme"
 
 # ---------------------------------------------------------------------------
 # 版：プロフィール画面の本文欄の幅で 4 段階に分ける
@@ -228,12 +232,14 @@ class Svg:
         )
 
 
-def picture_set(name: str, alt: str, widths: dict[str, str] | None = None) -> str:
+def picture_set(name: str, alt: str, widths: dict[str, str] | None = None, load: str = "eager") -> str:
     """版ごとの <picture> を並べ、使わない版は大きさ 0 の hide.svg に差し替える。
 
     テーマの条件は別の <source> に分ける（GitHub は外観を固定した利用者向けに、
     テーマ条件を含む media を書き換えるため）。
     """
+    # 最初の画面に入る図は先に、下の図は見える位置まで来てから読む（LCP の図と帯域を取り合わないように）
+    extra = ' fetchpriority="high"' if load == "high" else ' loading="lazy" decoding="async"' if load == "lazy" else ""
     out = []
     for k, t in enumerate(TIERS):
         a = escape(alt) if k == 0 else ""
@@ -241,7 +247,7 @@ def picture_set(name: str, alt: str, widths: dict[str, str] | None = None) -> st
         out.append(
             f'<picture><source media="{t.hide}" srcset="{REL}/hide.svg" width="0" height="0">'
             f'<source media="(prefers-color-scheme: dark)" srcset="{REL}/{name}-{t.name}-dark.svg">'
-            f'<img src="{REL}/{name}-{t.name}-light.svg" width="{w}" alt="{a}"></picture>'
+            f'<img src="{REL}/{name}-{t.name}-light.svg" width="{w}" alt="{a}"{extra}></picture>'
         )
     return "".join(out)
 
